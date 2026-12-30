@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Swarm 模式与蜂群驾驶舱",
+    "description": "新增独立于标准模式的「Swarm 模式」（不读取全局 AGENTS.md），内置 Coordinator + worker/verifier/monitor 角色规则与验收纪律，并提供 Antigravity 风格的 Graph 蜂窝关系图、Mentions 网络、Board 消息板、Members 状态与时间轴回放。",
+    "detail": "docs/DETAIL.md"
+  }
+}

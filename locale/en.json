@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Swarm Mode & Hive Cockpit",
+    "description": "Adds an independent Swarm agent preset (ignores global AGENTS.md) with Coordinator, worker, verifier, and monitor role contracts, plus an Antigravity-style hive graph, mentions network, message board, member cards, and replay timeline.",
+    "detail": "docs/DETAIL.md"
+  }
+}

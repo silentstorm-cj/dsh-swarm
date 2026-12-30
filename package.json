@@ -1,0 +1,69 @@
+{
+  "name": "@local/dsh-swarm",
+  "version": "2.0.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "silentstorm-cj",
+  "description": "Swarm mode preset and Antigravity-style hive/messages/members cockpit for DeepSeek Harness",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/silentstorm-cj/dsh-swarm.git"
+  },
+  "homepage": "https://github.com/silentstorm-cj/dsh-swarm#readme",
+  "bugs": {
+    "url": "https://github.com/silentstorm-cj/dsh-swarm/issues"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test-unit.mjs",
+    "pack:release": "node scripts/pack-release.mjs"
+  },
+  "icon": "icon.svg",
+  "engines": {
+    "dsh": ">=0.4.0-rc.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./plugin-host": "./plugin-host.mjs",
+    "./swarm-tools": "./swarm-tools.mjs",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "plugin-host.mjs",
+    "host-data.mjs",
+    "swarm-board.mjs",
+    "swarm-worktree.mjs",
+    "swarm-tools.mjs",
+    "roles.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "docs",
+    "src-client",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-subagent"
+      ]
+    }
+  }
+}
