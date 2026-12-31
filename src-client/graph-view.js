@@ -1368,6 +1368,8 @@ function createGraphView(deps) {
     groups.forEach((g) => groupById.set(g.id, g));
     if (mode === 'hive') {
       const seenPairs = new Set();
+      const centerX0 = layout.cx0 != null ? layout.cx0 : (layout.width / 2);
+      const centerY0 = layout.cy0 != null ? layout.cy0 : (layout.height / 2);
       groups.forEach((g) => {
         safeArr(g.waitingOn).forEach((w) => {
           const fgId = w && (w.fromGroupId != null ? w.fromGroupId : g.id);
@@ -1379,27 +1381,66 @@ function createGraphView(deps) {
           const tc = layout.groupCenters[tgId];
           if (!fc || !tc) return;
           seenPairs.add(pairKey);
-          const edge = hexEdgePoint(fc.x, fc.y, fc.R, tc.x, tc.y);
-          const edgeEnd = hexEdgePoint(tc.x, tc.y, tc.R, fc.x, fc.y);
+
+          // 端点向各六边形内部微缩（0.74R），既明确归属（不落在中心 Coordinator 顶点上），
+          // 又让相邻六边形之间拥有清晰可辨的跨缝箭身，避免 8px 短缝配大弯曲导致箭头扭曲错位
+          const edge = hexEdgePoint(fc.x, fc.y, fc.R * 0.74, tc.x, tc.y);
+          const edgeEnd = hexEdgePoint(tc.x, tc.y, tc.R * 0.74, fc.x, fc.y);
           const mxW = (edge.x + edgeEnd.x) / 2;
           const myW = (edge.y + edgeEnd.y) / 2;
           const ddx = edgeEnd.x - edge.x;
           const ddy = edgeEnd.y - edge.y;
           const lenW = Math.max(1, Math.hypot(ddx, ddy));
-          // 垂直偏移一点弧度，绕开中心直线路径上的小人
-          const ctrlX = mxW - (ddy / lenW) * 26;
-          const ctrlY = myW + (ddx / lenW) * 26;
-          const dPath = 'M ' + edge.x.toFixed(1) + ' ' + edge.y.toFixed(1) + ' Q ' + ctrlX.toFixed(1) + ' ' + ctrlY.toFixed(1) + ' ' + edgeEnd.x.toFixed(1) + ' ' + edgeEnd.y.toFixed(1);
-          waitingElements.push(h('path', {
-            key: 'wait-' + pairKey,
-            d: dPath,
-            stroke: YELLOW_WAIT,
-            strokeWidth: 1.6,
-            strokeDasharray: '5,5',
-            fill: 'none',
-            markerEnd: 'url(#' + markerId + ')',
-            opacity: 0.85,
-          }));
+          const centerDist = Math.hypot(tc.x - fc.x, tc.y - fc.y);
+          const avgR = (fc.R + tc.R) / 2;
+          const isAdjacent = centerDist < avgR * 2.15;
+
+          // 法向量统一指向远离中心 Coordinator 的外侧，左右两侧对称绕行而不穿中心
+          let nx = -ddy / lenW;
+          let ny = ddx / lenW;
+          const toMidX = mxW - centerX0;
+          const toMidY = myW - centerY0;
+          const toMidLen = Math.hypot(toMidX, toMidY);
+          if (toMidLen >= 1 && (toMidX * nx + toMidY * ny) < 0) {
+            nx = -nx;
+            ny = -ny;
+          }
+
+          let bend;
+          if (isAdjacent) {
+            // 相邻六边形：近乎直线的极轻柔弧度，确保箭头方向严格指向目标六边形
+            bend = Math.min(6, lenW * 0.08);
+          } else if (toMidLen < avgR * 0.35) {
+            // 正对穿心（如正上 ↔ 正下）：大幅向外绕开中心 Coordinator
+            bend = clamp(avgR * 0.72, 42, 84);
+          } else {
+            // 跨一格非相邻（如正上 → 左下/右下）：适度向外弯绕开中心六边形角点
+            bend = clamp(lenW * 0.14, 14, 34);
+          }
+
+          const ctrlX = mxW + nx * bend;
+          const ctrlY = myW + ny * bend;
+          const dPath = 'M ' + edge.x.toFixed(1) + ' ' + edge.y.toFixed(1)
+            + ' Q ' + ctrlX.toFixed(1) + ' ' + ctrlY.toFixed(1)
+            + ' ' + edgeEnd.x.toFixed(1) + ' ' + edgeEnd.y.toFixed(1);
+          waitingElements.push(h('g', { key: 'wait-' + pairKey },
+            h('circle', {
+              cx: edge.x.toFixed(1),
+              cy: edge.y.toFixed(1),
+              r: 2.4,
+              fill: YELLOW_WAIT,
+              opacity: 0.9,
+            }),
+            h('path', {
+              d: dPath,
+              stroke: YELLOW_WAIT,
+              strokeWidth: 1.6,
+              strokeDasharray: '5,4',
+              fill: 'none',
+              markerEnd: 'url(#' + markerId + ')',
+              opacity: 0.88,
+            })
+          ));
         });
       });
     }
