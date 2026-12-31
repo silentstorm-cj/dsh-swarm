@@ -2,6 +2,14 @@
 
 DeepSeek Harness（DSH）的独立 **Swarm 模式** 插件：内置多智能体并行编排、持久化共享消息板、`git worktree` 工作区隔离、Host 零 Token 防死锁看门狗、重启恢复接续守卫、质检硬门控，以及 Antigravity 风格的可视化多智能体驾驶舱。
 
+## 界面预览
+
+![Swarm Hive 蜂窝图谱与回放](./screenshots/hive-workbench.png)
+
+| 持久化共享消息板（`#seq` / `#channel` / Markdown 核验表） | 总览、Worktrees 隔离与成员实时状态 |
+| :---: | :---: |
+| ![持久化共享消息板](./screenshots/board-view.png) | ![总览、Worktrees 隔离与成员状态](./screenshots/overview-members.png) |
+
 ## 适配版本
 
 - **已实测通过**：DeepSeek Harness Desktop **`0.4.0-rc.2`**
