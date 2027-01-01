@@ -65,7 +65,11 @@ try {
   }
 
   fs.mkdirSync(outDir, { recursive: true });
-  execFileSync('/usr/bin/tar', ['-czf', outFile, '-C', stagingRoot, 'package'], {
+  // 发布包不携带构建者的本机账号和 UID/GID。macOS 使用 bsdtar，Linux 通常使用 GNU tar。
+  const ownerFlags = process.platform === 'darwin'
+    ? ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root']
+    : ['--owner=0', '--group=0', '--numeric-owner'];
+  execFileSync('/usr/bin/tar', [...ownerFlags, '-czf', outFile, '-C', stagingRoot, 'package'], {
     env: { ...process.env, COPYFILE_DISABLE: '1' },
   });
 
