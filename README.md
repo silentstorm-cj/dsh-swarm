@@ -16,7 +16,13 @@ DeepSeek Harness（DSH）的独立 **Swarm 模式** 插件：内置多智能体�
 - **最低要求**：`dsh >= 0.4.0-rc.1`
 - **零外部运行时依赖**：仅使用 Node.js 内置模块与 DSH 官方客户端/服务端插件接口，不读取也不污染全局 `~/.dsh/AGENTS.md`。
 
-## 功能亮点（v2.0.0）
+## v2.0.1 更新
+
+- **侧栏跟随模式切换**。从 Swarm 切回标准模式时，如果右栏只显示 Swarm，右栏会自动收起并保留标签。文件预览等其他可见工具保持展开。
+- **空闲时连线静止**。Hive 和 Mentions 保留历史通信路径。实时消息动效最多持续 5.6 秒，任务结束或通信双方待机后停止。手动回放仍可播放和暂停。
+- **Hive 依赖箭头**。调整黄色虚线的端点和弧度，让相邻分组间的箭头更清晰，跨组连线绕开中心协调者。
+
+## 功能亮点
 
 - **Turn-1 强制并行派工 + 多分组蜂窝**：Coordinator 预设内置首轮强制派工规则（覆盖多源调研、编码、排障、测试与验收）与后置 `[60] swarm:coordinator-guard` 守卫（位于 `ponytail` 之后），要求按并行维度拆分 2～4 个独立 `group:` 泳道，避免退回单兵模式。
 - **持久化共享消息板（`swarm_board_post` / `swarm_board_read`）**：每个 Swarm 会话独立持久化 JSONL 共享板，支持单调 `#seq` 编号、`#channel` 频道过滤、`#seq` 帖子引用（自动拦截 GitHub PR 大号误匹配），以及 `@<成员名>` / `@coordinator` / `@all` 点对点自动送达与冷恢复唤醒。
@@ -33,10 +39,10 @@ DeepSeek Harness（DSH）的独立 **Swarm 模式** 插件：内置多智能体�
 在 DeepSeek Harness 中通过插件管理器（`plugin_manager` 的 `install_bundle`）直接安装 GitHub Release 的 `.tgz` 资产链接：
 
 ```text
-https://github.com/silentstorm-cj/dsh-swarm/releases/download/v2.0.0/dsh-swarm-2.0.0.tgz
+https://github.com/silentstorm-cj/dsh-swarm/releases/download/v2.0.1/dsh-swarm-2.0.1.tgz
 ```
 
-或手动下载 `dsh-swarm-2.0.0.tgz` 到本机后，向 `install_bundle` 传入本地文件路径（如 `/path/to/dsh-swarm-2.0.0.tgz`）。
+也可以[下载 dsh-swarm-2.0.1.tgz](https://github.com/silentstorm-cj/dsh-swarm/releases/download/v2.0.1/dsh-swarm-2.0.1.tgz)，再向 `install_bundle` 传入本地文件路径。
 
 > **重要**：安装或升级完成后，请**完全退出并重新打开 `DeepSeek Harness.app`**，以加载新的 Bundle 补丁（`cordis.patch.yml`）与 Host 插件模块。重启后新建或切换会话预设为 **Swarm 模式** 即可使用。
 
@@ -58,7 +64,7 @@ node scripts/test-unit.mjs
 - `swarm-board.mjs` / `swarm-worktree.mjs` / `swarm-tools.mjs`：持久化共享消息板、`git worktree` 管理器与 Swarm 专属工具集。
 - `host-data.mjs`：聚合会话日志、共享板与 worktree 状态，生成驾驶舱快照。
 - `src-client/` + `scripts/build.mjs`：纯 CJS 前端组件源与零依赖打包脚本（产出 `client.js`）。
-- `scripts/test-unit.mjs`：Host、角色、共享板、Worktree、Watchdog 与恢复守卫全量单元测试。
+- `scripts/test-unit.mjs` 运行侧栏、Graph 动效、Host、角色、共享板、Worktree、Watchdog 与恢复守卫的回归测试。
 - `scripts/pack-release.mjs`：零依赖打包脚本，产出符合 DSH `install_bundle` 规范的 `dist/dsh-swarm-<version>.tgz`。
 
 ## 本地开发与发版打包

@@ -12,6 +12,7 @@ function createGraphView(deps) {
   const GOLD = '#f59e0b';
   const GREEN_EDGE = '#8ac926';
   const BLUE_MSG = '#60a5fa';
+  const LIVE_MESSAGE_MS = 5600; // 最多四轮 1.4 秒的光点动画，按发送时间计
   const YELLOW_WAIT = '#eab308';
   const SKIN = '#ffedd5';
   const SKIN_LINE = '#9a3412';
@@ -202,6 +203,23 @@ function createGraphView(deps) {
   function isCommEvent(ev) {
     return Boolean(ev && (ev.kind === 'message' || ev.kind === 'brief' || ev.kind === 'board'));
   }
+
+  // 即使快照不再更新，最后一条消息的光点、脉冲和气泡也要按时退场。
+  function useLiveMessageMotion(sentAt) {
+    const [activeTime, setActiveTime] = useState(null);
+    useEffect(() => {
+      const age = Date.now() - sentAt;
+      if (!Number.isFinite(sentAt) || age < 0 || age >= LIVE_MESSAGE_MS) {
+        setActiveTime(null);
+        return undefined;
+      }
+      setActiveTime(sentAt);
+      const timer = setTimeout(() => setActiveTime(null), LIVE_MESSAGE_MS - age);
+      return () => clearTimeout(timer);
+    }, [sentAt]);
+    return activeTime !== null && activeTime === sentAt;
+  }
+
   function stripMdPlain(text) {
     return str(text, '')
       .replace(/^#{1,6}\s+/gm, '')
@@ -1198,6 +1216,14 @@ function createGraphView(deps) {
     const safeCursor = clamp(cursor, 0, N);
     const currentEv = safeCursor > 0 ? events[safeCursor - 1] : null;
     const isLive = following && safeCursor === N && !playing;
+    const visible = p.isVisible !== false;
+    const liveMessage = visible && isLive && isCommEvent(currentEv) && !currentEv.doneTag
+      && tasks.some((t) => t.status === 'in_progress');
+    const liveMotion = useLiveMessageMotion(liveMessage ? currentEv.time : null);
+    const isWorking = (id) => {
+      const member = memberById.get(id);
+      return member && (member.running || member.status === 'active');
+    };
     const pct = N > 0 ? (safeCursor / N) * 100 : 0;
 
     // 回放时序还原：仅在非完整 Live 状态下按帧推演「登场 → 清醒干活 → 交活戴蓝睡帽」与六边形进度
@@ -1552,15 +1578,17 @@ function createGraphView(deps) {
       if (!fromPt) return;
       const targetPts = resolveCommTargets(ev, fromPt);
 
-      const style = dist === 0
-        ? { stroke: BLUE_MSG, width: 2, opacity: 0.95, moving: true }
-        : dist === 1
-          ? { stroke: '#3b5998', width: 1.3, opacity: 0.55, moving: false }
-          : dist === 2
-            ? { stroke: '#3b5998', width: 1.3, opacity: 0.3, moving: false }
-            : { stroke: '#3b5998', width: 1.2, opacity: mRank === 0 ? 0.4 : 0.22, moving: false };
-
       targetPts.forEach((toPt, ti) => {
+        // 回放由播放键控制。Live 仅在通信双方至少一方工作时显示新消息动画。
+        const moving = dist === 0 && visible && (playing ||
+          (liveMotion && (isWorking(fromPt.memberId) || isWorking(toPt.memberId))));
+        const style = moving
+          ? { stroke: BLUE_MSG, width: 2, opacity: 0.95 }
+          : dist === 1
+            ? { stroke: '#3b5998', width: 1.3, opacity: 0.55 }
+            : dist === 2
+              ? { stroke: '#3b5998', width: 1.3, opacity: 0.3 }
+              : { stroke: '#3b5998', width: 1.2, opacity: mRank === 0 ? 0.4 : 0.22 };
         const x1 = fromPt.x;
         const y1 = fromPt.y;
         const x2 = toPt.x;
@@ -1572,7 +1600,7 @@ function createGraphView(deps) {
         // 把几何哈希编入 key，侧边栏 resize / 布局变化时强制重建 SMIL animateMotion，杜绝光点沿旧轨迹错位飞行
         const geomKey = hashStr(dPath).toString(36);
         const keyBase = 'arc-' + (ev.seq != null ? ev.seq : idx) + '-' + safeCursor + '-' + ti + '-' + geomKey;
-        if (style.moving) {
+        if (moving) {
           arcElements.push(h('path', { key: keyBase + '-glow', d: dPath, fill: 'none', stroke: BLUE_MSG, strokeWidth: 6, strokeLinecap: 'round', opacity: 0.14 }));
         }
         arcElements.push(h('path', {
@@ -1585,8 +1613,8 @@ function createGraphView(deps) {
           strokeLinecap: 'round',
         }));
         // 起点蓝点与脉冲扩散圆环
-        arcElements.push(h('circle', { key: keyBase + '-s', cx: x1, cy: y1, r: 3, fill: BLUE_MSG, opacity: style.moving ? 0.95 : 0.55 }));
-        if (style.moving) {
+        arcElements.push(h('circle', { key: keyBase + '-s', cx: x1, cy: y1, r: 3, fill: BLUE_MSG, opacity: moving ? 0.95 : 0.55 }));
+        if (moving) {
           arcElements.push(h('circle', { key: keyBase + '-pulse', cx: x1, cy: y1, r: 3, fill: 'none', stroke: BLUE_MSG, strokeWidth: 1.8, opacity: 0.8 },
             h('animate', { attributeName: 'r', from: '3', to: '14', dur: '1.4s', repeatCount: 'indefinite' }),
             h('animate', { attributeName: 'opacity', from: '0.8', to: '0', dur: '1.4s', repeatCount: 'indefinite' })

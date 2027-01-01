@@ -31,6 +31,8 @@ import {
   worktreeStatus,
 } from '../swarm-worktree.mjs';
 import { apply as toolsApply } from '../swarm-tools.mjs';
+import './test-sidebar.mjs';
+import './test-graph.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

@@ -1,7 +1,7 @@
 // 客户端总装入口（纯 CJS，打包后作为 @local/dsh-swarm 的 ./client 导出）
 // - 每个会话的右侧「Swarm 工作台」标签页严格 1 对 1 绑定到其所属会话（ownerSessionId），多 Swarm 会话并行打开互不干扰、不串台
 // - 后台保活（keepMounted）的非当前会话标签自动暂停轮询（0 请求、0 状态写）
-// - Swarm 会话自动展开专属右侧工作台（每会话最多自动展开一次，尊重用户手动关闭/折叠）
+// - 进入 Swarm 模式自动展开专属工作台，离开时收起；普通刷新尊重用户手动开关
 // - 主工作区（MainWorkbenchPage）独立维护全局状态与多会话切换下拉框，与右侧副页互相平滑交接
 
 const { createGraphView } = require('./graph-view');
@@ -596,8 +596,23 @@ function apply(ctx) {
       }
     };
 
+    // 仅收起当前会话的 Swarm 停靠栏，保留标签及内部视图。浮窗或其他可见工具不动。
+    const collapseSwarmSidebar = (sessionId) => {
+      try {
+        if (!side.isExpanded?.()) return;
+        const active = side.active?.();
+        if (!isOurTab(active)) return;
+        // active() 也可能指向浮窗。commandTarget(null) 返回当前停靠格。
+        const dock = side.commandTarget?.(null);
+        if (dock && (dock.sessionId !== sessionId || dock.tabId !== getTabId(active))) return;
+        if (getOpenTabsForSession(sessionId).some((t) =>
+          !isOurTab(t) && side.isShowingIn?.(sessionId, getTabId(t)))) return;
+        side.toggleExpanded?.();
+      } catch { /* 会话面已卸载 */ }
+    };
+
     let autoOpenDisposed = false;
-    const evaluateMountedSessionForAutoOpen = () => {
+    const syncSwarmSidebar = () => {
       if (autoOpenDisposed) return;
       if (getActivePanelId() !== null) return;
       const mountedSession = side.mounted?.getSnapshot?.();
@@ -607,9 +622,11 @@ function apply(ctx) {
       const prevPreset = lastPresetBySession.get(mountedSession) || null;
       if (clientPreset) {
         lastPresetBySession.set(mountedSession, clientPreset);
-      }
+        if (clientPreset !== 'swarm') {
+          if (prevPreset === 'swarm') collapseSwarmSidebar(mountedSession);
+          return;
+        }
 
-      if (clientPreset === 'swarm') {
         const explicitToggleToSwarm = Boolean(prevPreset && prevPreset !== 'swarm');
         if (explicitToggleToSwarm) {
           // 用户在当前会话显式从非 Swarm 切换到 Swarm，允许本次重新展开右侧工作台
@@ -620,24 +637,24 @@ function apply(ctx) {
         }
         return;
       }
-      if (clientPreset && clientPreset !== 'swarm') {
-        return;
-      }
 
-      // 客户端 sessions store 尚未提供预设时，轻量探测一次 /api/dsh-swarm/sessions
-      if (autoOpenedSessions.has(mountedSession) || probeInFlightFor === mountedSession || isDocumentHidden()) return;
+      // 仅在首次获得预设前探测。刷新时临时缺失的投影不能推翻用户已确认的选择。
+      if (prevPreset || autoOpenedSessions.has(mountedSession) || probeInFlightFor === mountedSession || isDocumentHidden()) return;
       probeInFlightFor = mountedSession;
       deps.api.post('/api/dsh-swarm/sessions', { limit: 30, preferredId: mountedSession })
         .then((data) => {
           if (probeInFlightFor === mountedSession) probeInFlightFor = '';
           if (autoOpenDisposed || getActivePanelId() !== null) return;
-          if (side.mounted?.getSnapshot?.() !== mountedSession) return;
+          // 请求发出后，客户端可能已经收到新的预设。已确认的选择优先于探测结果。
+          if (side.mounted?.getSnapshot?.() !== mountedSession || lastPresetBySession.has(mountedSession)
+            || readClientSessionPreset(mountedSession) || autoOpenedSessions.has(mountedSession)) return;
           const rows = Array.isArray(data) ? data : [];
           const row = rows.find((r) => r.id === mountedSession);
-          const isTeam = Boolean(row && (row.agentPreset === 'swarm' || row.childCount > 0 || row.hasTeamTasks));
-          if (isTeam && !autoOpenedSessions.has(mountedSession)) {
-            autoOpenSwarmSidebar(mountedSession);
-          }
+          const isTeam = row?.agentPreset ? row.agentPreset === 'swarm' : row?.childCount > 0 || row?.hasTeamTasks;
+          if (!isTeam) return;
+          autoOpenSwarmSidebar(mountedSession);
+          // 兼容无预设的旧团队记录。仅记住成功展开的工作台，便于随后切回标准模式。
+          if (autoOpenedSessions.has(mountedSession)) lastPresetBySession.set(mountedSession, 'swarm');
         })
         .catch(() => {
           if (probeInFlightFor === mountedSession) probeInFlightFor = '';
@@ -749,7 +766,7 @@ function apply(ctx) {
       const unsubs = [];
       const onSurfaceChange = () => {
         flushPendingRightOpen();
-        evaluateMountedSessionForAutoOpen();
+        syncSwarmSidebar();
       };
       if (typeof side.mounted?.subscribe === 'function') {
         unsubs.push(side.mounted.subscribe(onSurfaceChange));
@@ -760,7 +777,7 @@ function apply(ctx) {
       try {
         const curStore = (scope.get?.('uiSession') || ctx.get?.('uiSession'))?.adapter?.current;
         if (typeof curStore?.subscribe === 'function') {
-          unsubs.push(curStore.subscribe(() => evaluateMountedSessionForAutoOpen()));
+          unsubs.push(curStore.subscribe(syncSwarmSidebar));
         }
       } catch { /* ignore */ }
       if (typeof scope.inject !== 'function') {
@@ -770,12 +787,12 @@ function apply(ctx) {
           if (typeof sessionsSvc?.list?.subscribe === 'function') {
             unsubs.push(sessionsSvc.list.subscribe(() => {
               notifyPresetListeners();
-              evaluateMountedSessionForAutoOpen();
+              syncSwarmSidebar();
             }));
           }
         } catch { /* ignore */ }
       }
-      evaluateMountedSessionForAutoOpen();
+      syncSwarmSidebar();
       return () => {
         autoOpenDisposed = true;
         probeInFlightFor = '';
@@ -784,7 +801,7 @@ function apply(ctx) {
           try { if (typeof u === 'function') u(); } catch { /* ignore */ }
         }
       };
-    }, 'dsh-swarm: dock transition & auto-open subscriptions');
+    }, 'dsh-swarm: dock transition & preset subscriptions');
 
     if (typeof scope.inject === 'function') {
       scope.inject(['sessions'], (sScope) => {
@@ -793,10 +810,10 @@ function apply(ctx) {
           liveSessionsSvc = sessionsSvc;
           const unsub = sessionsSvc?.list?.subscribe?.(() => {
             notifyPresetListeners();
-            evaluateMountedSessionForAutoOpen();
+            syncSwarmSidebar();
           });
           notifyPresetListeners();
-          evaluateMountedSessionForAutoOpen();
+          syncSwarmSidebar();
           return () => {
             if (liveSessionsSvc === sessionsSvc) liveSessionsSvc = null;
             try { if (typeof unsub === 'function') unsub(); } catch { /* ignore */ }
@@ -1153,7 +1170,7 @@ function apply(ctx) {
         if (tab === 'overview') return h(Panels.OverviewPanel, common);
         if (tab === 'board') return h(Panels.BoardPanel, { ...common, onJumpToGraph: jumpToGraph });
         if (tab === 'members') return h(Panels.MembersPanel, common);
-        return h(GraphView, { ...common, seekToken: localState.seekToken });
+        return h(GraphView, { ...common, isVisible, seekToken: localState.seekToken });
       };
 
       const innerTabs = [

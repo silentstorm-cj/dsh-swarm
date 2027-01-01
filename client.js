@@ -18,6 +18,7 @@ function createGraphView(deps) {
   const GOLD = '#f59e0b';
   const GREEN_EDGE = '#8ac926';
   const BLUE_MSG = '#60a5fa';
+  const LIVE_MESSAGE_MS = 5600; // 最多四轮 1.4 秒的光点动画，按发送时间计
   const YELLOW_WAIT = '#eab308';
   const SKIN = '#ffedd5';
   const SKIN_LINE = '#9a3412';
@@ -208,6 +209,23 @@ function createGraphView(deps) {
   function isCommEvent(ev) {
     return Boolean(ev && (ev.kind === 'message' || ev.kind === 'brief' || ev.kind === 'board'));
   }
+
+  // 即使快照不再更新，最后一条消息的光点、脉冲和气泡也要按时退场。
+  function useLiveMessageMotion(sentAt) {
+    const [activeTime, setActiveTime] = useState(null);
+    useEffect(() => {
+      const age = Date.now() - sentAt;
+      if (!Number.isFinite(sentAt) || age < 0 || age >= LIVE_MESSAGE_MS) {
+        setActiveTime(null);
+        return undefined;
+      }
+      setActiveTime(sentAt);
+      const timer = setTimeout(() => setActiveTime(null), LIVE_MESSAGE_MS - age);
+      return () => clearTimeout(timer);
+    }, [sentAt]);
+    return activeTime !== null && activeTime === sentAt;
+  }
+
   function stripMdPlain(text) {
     return str(text, '')
       .replace(/^#{1,6}\s+/gm, '')
@@ -1204,6 +1222,14 @@ function createGraphView(deps) {
     const safeCursor = clamp(cursor, 0, N);
     const currentEv = safeCursor > 0 ? events[safeCursor - 1] : null;
     const isLive = following && safeCursor === N && !playing;
+    const visible = p.isVisible !== false;
+    const liveMessage = visible && isLive && isCommEvent(currentEv) && !currentEv.doneTag
+      && tasks.some((t) => t.status === 'in_progress');
+    const liveMotion = useLiveMessageMotion(liveMessage ? currentEv.time : null);
+    const isWorking = (id) => {
+      const member = memberById.get(id);
+      return member && (member.running || member.status === 'active');
+    };
     const pct = N > 0 ? (safeCursor / N) * 100 : 0;
 
     // 回放时序还原：仅在非完整 Live 状态下按帧推演「登场 → 清醒干活 → 交活戴蓝睡帽」与六边形进度
@@ -1558,15 +1584,17 @@ function createGraphView(deps) {
       if (!fromPt) return;
       const targetPts = resolveCommTargets(ev, fromPt);
 
-      const style = dist === 0
-        ? { stroke: BLUE_MSG, width: 2, opacity: 0.95, moving: true }
-        : dist === 1
-          ? { stroke: '#3b5998', width: 1.3, opacity: 0.55, moving: false }
-          : dist === 2
-            ? { stroke: '#3b5998', width: 1.3, opacity: 0.3, moving: false }
-            : { stroke: '#3b5998', width: 1.2, opacity: mRank === 0 ? 0.4 : 0.22, moving: false };
-
       targetPts.forEach((toPt, ti) => {
+        // 回放由播放键控制。Live 仅在通信双方至少一方工作时显示新消息动画。
+        const moving = dist === 0 && visible && (playing ||
+          (liveMotion && (isWorking(fromPt.memberId) || isWorking(toPt.memberId))));
+        const style = moving
+          ? { stroke: BLUE_MSG, width: 2, opacity: 0.95 }
+          : dist === 1
+            ? { stroke: '#3b5998', width: 1.3, opacity: 0.55 }
+            : dist === 2
+              ? { stroke: '#3b5998', width: 1.3, opacity: 0.3 }
+              : { stroke: '#3b5998', width: 1.2, opacity: mRank === 0 ? 0.4 : 0.22 };
         const x1 = fromPt.x;
         const y1 = fromPt.y;
         const x2 = toPt.x;
@@ -1578,7 +1606,7 @@ function createGraphView(deps) {
         // 把几何哈希编入 key，侧边栏 resize / 布局变化时强制重建 SMIL animateMotion，杜绝光点沿旧轨迹错位飞行
         const geomKey = hashStr(dPath).toString(36);
         const keyBase = 'arc-' + (ev.seq != null ? ev.seq : idx) + '-' + safeCursor + '-' + ti + '-' + geomKey;
-        if (style.moving) {
+        if (moving) {
           arcElements.push(h('path', { key: keyBase + '-glow', d: dPath, fill: 'none', stroke: BLUE_MSG, strokeWidth: 6, strokeLinecap: 'round', opacity: 0.14 }));
         }
         arcElements.push(h('path', {
@@ -1591,8 +1619,8 @@ function createGraphView(deps) {
           strokeLinecap: 'round',
         }));
         // 起点蓝点与脉冲扩散圆环
-        arcElements.push(h('circle', { key: keyBase + '-s', cx: x1, cy: y1, r: 3, fill: BLUE_MSG, opacity: style.moving ? 0.95 : 0.55 }));
-        if (style.moving) {
+        arcElements.push(h('circle', { key: keyBase + '-s', cx: x1, cy: y1, r: 3, fill: BLUE_MSG, opacity: moving ? 0.95 : 0.55 }));
+        if (moving) {
           arcElements.push(h('circle', { key: keyBase + '-pulse', cx: x1, cy: y1, r: 3, fill: 'none', stroke: BLUE_MSG, strokeWidth: 1.8, opacity: 0.8 },
             h('animate', { attributeName: 'r', from: '3', to: '14', dur: '1.4s', repeatCount: 'indefinite' }),
             h('animate', { attributeName: 'opacity', from: '0.8', to: '0', dur: '1.4s', repeatCount: 'indefinite' })
@@ -3904,7 +3932,7 @@ module.exports = { createPanels: createPanels };
 // 客户端总装入口（纯 CJS，打包后作为 @local/dsh-swarm 的 ./client 导出）
 // - 每个会话的右侧「Swarm 工作台」标签页严格 1 对 1 绑定到其所属会话（ownerSessionId），多 Swarm 会话并行打开互不干扰、不串台
 // - 后台保活（keepMounted）的非当前会话标签自动暂停轮询（0 请求、0 状态写）
-// - Swarm 会话自动展开专属右侧工作台（每会话最多自动展开一次，尊重用户手动关闭/折叠）
+// - 进入 Swarm 模式自动展开专属工作台，离开时收起；普通刷新尊重用户手动开关
 // - 主工作区（MainWorkbenchPage）独立维护全局状态与多会话切换下拉框，与右侧副页互相平滑交接
 
 const { createGraphView } = require('./graph-view');
@@ -4499,8 +4527,23 @@ function apply(ctx) {
       }
     };
 
+    // 仅收起当前会话的 Swarm 停靠栏，保留标签及内部视图。浮窗或其他可见工具不动。
+    const collapseSwarmSidebar = (sessionId) => {
+      try {
+        if (!side.isExpanded?.()) return;
+        const active = side.active?.();
+        if (!isOurTab(active)) return;
+        // active() 也可能指向浮窗。commandTarget(null) 返回当前停靠格。
+        const dock = side.commandTarget?.(null);
+        if (dock && (dock.sessionId !== sessionId || dock.tabId !== getTabId(active))) return;
+        if (getOpenTabsForSession(sessionId).some((t) =>
+          !isOurTab(t) && side.isShowingIn?.(sessionId, getTabId(t)))) return;
+        side.toggleExpanded?.();
+      } catch { /* 会话面已卸载 */ }
+    };
+
     let autoOpenDisposed = false;
-    const evaluateMountedSessionForAutoOpen = () => {
+    const syncSwarmSidebar = () => {
       if (autoOpenDisposed) return;
       if (getActivePanelId() !== null) return;
       const mountedSession = side.mounted?.getSnapshot?.();
@@ -4510,9 +4553,11 @@ function apply(ctx) {
       const prevPreset = lastPresetBySession.get(mountedSession) || null;
       if (clientPreset) {
         lastPresetBySession.set(mountedSession, clientPreset);
-      }
+        if (clientPreset !== 'swarm') {
+          if (prevPreset === 'swarm') collapseSwarmSidebar(mountedSession);
+          return;
+        }
 
-      if (clientPreset === 'swarm') {
         const explicitToggleToSwarm = Boolean(prevPreset && prevPreset !== 'swarm');
         if (explicitToggleToSwarm) {
           // 用户在当前会话显式从非 Swarm 切换到 Swarm，允许本次重新展开右侧工作台
@@ -4523,24 +4568,24 @@ function apply(ctx) {
         }
         return;
       }
-      if (clientPreset && clientPreset !== 'swarm') {
-        return;
-      }
 
-      // 客户端 sessions store 尚未提供预设时，轻量探测一次 /api/dsh-swarm/sessions
-      if (autoOpenedSessions.has(mountedSession) || probeInFlightFor === mountedSession || isDocumentHidden()) return;
+      // 仅在首次获得预设前探测。刷新时临时缺失的投影不能推翻用户已确认的选择。
+      if (prevPreset || autoOpenedSessions.has(mountedSession) || probeInFlightFor === mountedSession || isDocumentHidden()) return;
       probeInFlightFor = mountedSession;
       deps.api.post('/api/dsh-swarm/sessions', { limit: 30, preferredId: mountedSession })
         .then((data) => {
           if (probeInFlightFor === mountedSession) probeInFlightFor = '';
           if (autoOpenDisposed || getActivePanelId() !== null) return;
-          if (side.mounted?.getSnapshot?.() !== mountedSession) return;
+          // 请求发出后，客户端可能已经收到新的预设。已确认的选择优先于探测结果。
+          if (side.mounted?.getSnapshot?.() !== mountedSession || lastPresetBySession.has(mountedSession)
+            || readClientSessionPreset(mountedSession) || autoOpenedSessions.has(mountedSession)) return;
           const rows = Array.isArray(data) ? data : [];
           const row = rows.find((r) => r.id === mountedSession);
-          const isTeam = Boolean(row && (row.agentPreset === 'swarm' || row.childCount > 0 || row.hasTeamTasks));
-          if (isTeam && !autoOpenedSessions.has(mountedSession)) {
-            autoOpenSwarmSidebar(mountedSession);
-          }
+          const isTeam = row?.agentPreset ? row.agentPreset === 'swarm' : row?.childCount > 0 || row?.hasTeamTasks;
+          if (!isTeam) return;
+          autoOpenSwarmSidebar(mountedSession);
+          // 兼容无预设的旧团队记录。仅记住成功展开的工作台，便于随后切回标准模式。
+          if (autoOpenedSessions.has(mountedSession)) lastPresetBySession.set(mountedSession, 'swarm');
         })
         .catch(() => {
           if (probeInFlightFor === mountedSession) probeInFlightFor = '';
@@ -4652,7 +4697,7 @@ function apply(ctx) {
       const unsubs = [];
       const onSurfaceChange = () => {
         flushPendingRightOpen();
-        evaluateMountedSessionForAutoOpen();
+        syncSwarmSidebar();
       };
       if (typeof side.mounted?.subscribe === 'function') {
         unsubs.push(side.mounted.subscribe(onSurfaceChange));
@@ -4663,7 +4708,7 @@ function apply(ctx) {
       try {
         const curStore = (scope.get?.('uiSession') || ctx.get?.('uiSession'))?.adapter?.current;
         if (typeof curStore?.subscribe === 'function') {
-          unsubs.push(curStore.subscribe(() => evaluateMountedSessionForAutoOpen()));
+          unsubs.push(curStore.subscribe(syncSwarmSidebar));
         }
       } catch { /* ignore */ }
       if (typeof scope.inject !== 'function') {
@@ -4673,12 +4718,12 @@ function apply(ctx) {
           if (typeof sessionsSvc?.list?.subscribe === 'function') {
             unsubs.push(sessionsSvc.list.subscribe(() => {
               notifyPresetListeners();
-              evaluateMountedSessionForAutoOpen();
+              syncSwarmSidebar();
             }));
           }
         } catch { /* ignore */ }
       }
-      evaluateMountedSessionForAutoOpen();
+      syncSwarmSidebar();
       return () => {
         autoOpenDisposed = true;
         probeInFlightFor = '';
@@ -4687,7 +4732,7 @@ function apply(ctx) {
           try { if (typeof u === 'function') u(); } catch { /* ignore */ }
         }
       };
-    }, 'dsh-swarm: dock transition & auto-open subscriptions');
+    }, 'dsh-swarm: dock transition & preset subscriptions');
 
     if (typeof scope.inject === 'function') {
       scope.inject(['sessions'], (sScope) => {
@@ -4696,10 +4741,10 @@ function apply(ctx) {
           liveSessionsSvc = sessionsSvc;
           const unsub = sessionsSvc?.list?.subscribe?.(() => {
             notifyPresetListeners();
-            evaluateMountedSessionForAutoOpen();
+            syncSwarmSidebar();
           });
           notifyPresetListeners();
-          evaluateMountedSessionForAutoOpen();
+          syncSwarmSidebar();
           return () => {
             if (liveSessionsSvc === sessionsSvc) liveSessionsSvc = null;
             try { if (typeof unsub === 'function') unsub(); } catch { /* ignore */ }
@@ -5056,7 +5101,7 @@ function apply(ctx) {
         if (tab === 'overview') return h(Panels.OverviewPanel, common);
         if (tab === 'board') return h(Panels.BoardPanel, { ...common, onJumpToGraph: jumpToGraph });
         if (tab === 'members') return h(Panels.MembersPanel, common);
-        return h(GraphView, { ...common, seekToken: localState.seekToken });
+        return h(GraphView, { ...common, isVisible, seekToken: localState.seekToken });
       };
 
       const innerTabs = [
